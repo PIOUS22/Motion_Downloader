@@ -151,12 +151,11 @@ class ShareActivity : ComponentActivity() {
                     onSubs = vm::cycleSubs,
                     onClose = { finish() },
                     onMore = { openFullApp() },
-                    onDownload = {
+                    onDownload = { typed ->
                         val a = st.analysis ?: return@SharePopup
-                        DownloadQueue.enqueue(
-                            applicationContext,
-                            newJob(a, st.selected, if (PRESETS[st.selected].isAudio) null else st.subs, "file", true),
-                        )
+                        val job = newJob(a, st.selected, if (PRESETS[st.selected].isAudio) null else st.subs, "file", true)
+                        val cn = safeName(typed).takeIf { it.isNotEmpty() && it != safeName(a.title) }
+                        DownloadQueue.enqueue(applicationContext, if (cn != null) job.copy(customName = cn, title = cn) else job)
                         Toast.makeText(this, "Added to Downloads", Toast.LENGTH_LONG).show()
                         finish()
                     },
@@ -186,8 +185,9 @@ private fun SharePopup(
     onSubs: () -> Unit,
     onClose: () -> Unit,
     onMore: () -> Unit,
-    onDownload: () -> Unit,
+    onDownload: (String) -> Unit,
 ) {
+    var fname by androidx.compose.runtime.remember(st.analysis?.url) { androidx.compose.runtime.mutableStateOf(safeName(st.analysis?.title ?: "")) }
     val p = LocalPal.current
     val none = androidx.compose.runtime.remember { MutableInteractionSource() }
     Box(
@@ -282,7 +282,11 @@ private fun SharePopup(
                         )
                     }
 
-                    BigButton("Download now", onDownload, Modifier.fillMaxWidth(), icon = Ic.Download)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = fname, onValueChange = { fname = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp), label = { Text("File name") },
+                    )
+                    BigButton("Download now", { onDownload(fname) }, Modifier.fillMaxWidth(), icon = Ic.Download)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         TextButton(onClick = onMore) { Text("More options", fontWeight = FontWeight.SemiBold) }
                         TextButton(onClick = onClose) { Text("Cancel", fontWeight = FontWeight.SemiBold, color = p.muted) }

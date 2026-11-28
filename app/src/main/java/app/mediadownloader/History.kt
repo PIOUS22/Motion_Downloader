@@ -43,6 +43,7 @@ data class DlItem(
     val fileCookie: String? = null,
     val wifiOnly: Boolean = false,
     val retry: Boolean = true,
+    val customName: String? = null,    // file name chosen by the user (without extension)
 )
 
 fun newFileJob(
@@ -151,6 +152,18 @@ object History {
         persist()
     }
 
+    fun renameItem(id: String, title: String, customName: String, fileName: String? = null, uri: String? = null) {
+        _items.update { l ->
+            l.map {
+                if (it.id != id) it else it.copy(
+                    title = title, customName = customName,
+                    fileName = fileName ?: it.fileName, uri = uri ?: it.uri,
+                )
+            }
+        }
+        persist()
+    }
+
     fun remove(id: String) {
         _items.update { l -> l.filter { it.id != id } }
         persist()
@@ -178,7 +191,7 @@ object History {
         put("subsMode", i.subsMode); put("subsAuto", i.subsAuto); put("label", i.label)
         put("fileUrl", i.fileUrl ?: JSONObject.NULL); put("fileName", i.fileName)
         put("fileUa", i.fileUa ?: JSONObject.NULL); put("fileCookie", i.fileCookie ?: JSONObject.NULL)
-        put("wifiOnly", i.wifiOnly); put("retry", i.retry)
+        put("wifiOnly", i.wifiOnly); put("retry", i.retry); put("customName", i.customName ?: JSONObject.NULL)
     }
 
     private fun fromJson(o: JSONObject): DlItem {
@@ -203,6 +216,32 @@ object History {
             fileUa = if (o.isNull("fileUa")) null else o.optString("fileUa"),
             fileCookie = if (o.isNull("fileCookie")) null else o.optString("fileCookie"),
             wifiOnly = o.optBoolean("wifiOnly"), retry = o.optBoolean("retry", true),
+            customName = if (o.isNull("customName")) null else o.optString("customName"),
         )
     }
+}
+
+/** A file name that is safe on Android: no forbidden characters and at most maxBytes bytes (Bangla etc. use 3 bytes per letter). */
+fun safeName(s: String, maxBytes: Int = 120): String {
+    val t = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().trim('.')
+    val sb = StringBuilder()
+    var bytes = 0
+    var i = 0
+    while (i < t.length) {
+        val cp = t.codePointAt(i)
+        val b = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+        if (bytes + b > maxBytes) break
+        sb.appendCodePoint(cp); bytes += b
+        i += Character.charCount(cp)
+    }
+    return sb.toString().trim().trim('.')
+}
+
+/** Same for a name that already has an extension (direct file downloads). */
+fun safeFile(n: String): String {
+    val ext = n.substringAfterLast('.', "")
+    val hasExt = ext.isNotEmpty() && ext.length <= 8 && !ext.contains(' ')
+    val base = if (hasExt) n.dropLast(ext.length + 1) else n
+    val b = safeName(base, 150).ifEmpty { "file" }
+    return if (hasExt) b + "." + safeName(ext, 8) else b
 }

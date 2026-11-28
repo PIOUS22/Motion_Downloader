@@ -97,7 +97,7 @@ object DownloadQueue {
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         fileStops[item.id] = stop
         val dir = tmpDir(ctx, item.id).also { it.mkdirs() }
-        val name = item.fileName.ifBlank { "file" }
+        val name = safeFile(item.fileName.ifBlank { "file" })
         val part = File(dir, "$name.part")
         try {
             var have = if (part.exists()) part.length() else 0L
@@ -144,7 +144,8 @@ object DownloadQueue {
                 return DownloadResult(0, false, true, null)
             }
             if (total > 0 && done < total) return DownloadResult(0, false, false, "Connection lost", networkLost = item.retry)
-            val finalFile = File(dir, name)
+            val latest = History.get(item.id)?.fileName?.takeIf { it.isNotBlank() }?.let { safeFile(it) } ?: name
+            val finalFile = File(dir, latest)
             finalFile.delete()
             part.renameTo(finalFile)
             val tree = prefs(ctx).getString("save_uri", null)?.let { Uri.parse(it) }
@@ -185,6 +186,8 @@ object DownloadQueue {
             res = engine.download(
                 item.url, PRESETS[item.presetIdx], item.isPlaylist, item.items.ifEmpty { null },
                 subs, cookies, tree, item.platform, "dl-$id",
+                if (item.isPlaylist) null else safeName(item.customName ?: item.title).ifEmpty { "media" },
+                { History.get(id)?.customName?.let { safeName(it) }?.takeIf { it.isNotEmpty() } },
                 object : DownloadListener {
                     override fun progress(percent: Float, headline: String, detail: String) {
                         History.progress(id, percent, prettyDetail(detail))
@@ -231,6 +234,48 @@ object DownloadQueue {
             DownloadService.stop(ctx)
             pump(ctx)
         }
+    }
+
+    /** Renames a download (also while it is pending / downloading / paused / failed, and the saved file when it is done). Returns an error text or null. */
+    fun rename(ctx: Context, id: String, newName: String): String? {
+        val it = History.get(id) ?: return "Not found"
+        val base = safeName(newName.trim(), 120)
+        if (base.isEmpty()) return "Type a file name"
+        val isFile = it.fileUrl != null
+        if (it.status == "done") {
+            val newUri = runCatching { renameSaved(ctx, it.uri, base) }.getOrElse { e -> return "Could not rename: ${e.message}" }
+                ?: return "Could not rename the file"
+            val ext = it.fileName.substringAfterLast('.', "")
+            History.renameItem(id, if (isFile && ext.isNotEmpty()) "$base.$ext" else base, base,
+                if (isFile && ext.isNotEmpty()) "$base.$ext" else null, newUri)
+        } else {
+            val ext = it.fileName.substringAfterLast('.', "")
+            val full = if (isFile && ext.isNotEmpty() && ext.length <= 8) "$base.$ext" else base
+            History.renameItem(id, if (isFile) full else base, base, if (isFile) full else null)
+        }
+        return null
+    }
+
+    /** Renames the saved file (Downloads / chosen folder). Returns the new uri text. */
+    private fun renameSaved(ctx: Context, uriText: String?, base: String): String? {
+        val uri = Uri.parse(uriText ?: return null)
+        val resolver = ctx.contentResolver
+        val cur = if (uri.scheme == "file") File(uri.path ?: return null).name
+        else resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: return null
+        val ext = cur.substringAfterLast('.', "")
+        val full = if (ext.isNotEmpty() && ext.length <= 8) "$base.$ext" else base
+        if (uri.scheme == "file") {
+            val f = File(uri.path!!)
+            val t = File(f.parentFile, full)
+            return if (f.renameTo(t)) Uri.fromFile(t).toString() else null
+        }
+        if (android.provider.DocumentsContract.isDocumentUri(ctx, uri)) {
+            return android.provider.DocumentsContract.renameDocument(resolver, uri, full)?.toString()
+        }
+        val v = android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, full) }
+        return if (resolver.update(uri, v, null, null) > 0) uri.toString() else null
     }
 
     fun pause(ctx: Context, id: String) {

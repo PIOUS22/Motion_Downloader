@@ -381,7 +381,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // --------------------------------------------------------------- download
 
     /** Adds the job to the queue (Pending -> Downloading). Returns true when it was added. */
-    fun download(): Boolean {
+    fun download(customName: String? = null): Boolean {
         val s = _ui.value
         val a = s.analysis ?: return false
         val opt = s.selectedOption ?: return false
@@ -394,7 +394,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val job = newJob(
             a, s.presetIndex, if (s.subsOn && !PRESETS[s.presetIndex].isAudio) s.subLang else null, s.subMode, s.subAuto, isPlaylist, items,
         )
-        DownloadQueue.enqueue(ctx, job)
+        val cn = if (isPlaylist) null else customName?.let { safeName(it) }?.takeIf { it.isNotEmpty() && it != safeName(a.title) }
+        DownloadQueue.enqueue(ctx, if (cn != null) job.copy(customName = cn, title = cn) else job)
         return true
     }
 

@@ -1,6 +1,9 @@
 # Changelog
 
 ## What's new
+- Fixed "File name too long" (Errno 36) for long or Bangla titles
+- Rename option: in the download pop-up and result screen, and in Downloads (menu > Rename) while waiting, downloading or after it is done
+- New app icon
 - Browser settings now take effect (pages reload after you close Settings); more options: video full screen, address bar at the bottom, swipe tabs, quick buttons, full screen mode and more
 - Browser settings (three-dot menu > Settings): search engine, homepage, desktop site, dark mode, text size, cookies, clear data, ad block and more
 - Dark mode: text is visible again
@@ -11,7 +14,6 @@
 - New soft design: pastel cards, rounded shapes, new bottom bar and Home screen
 - YouTube links are analysed much faster, and the same link opens instantly the second time
 - Browser: website pop-ups at the bottom are no longer hidden by the bottom bar
-- New app icon (MD logo)
 - Home: Recent download card at the bottom, thinner curved bands
 - Browser: page header no longer hidden under the curve
 - Updates: no more checking every 15 minutes (instant push, or every 6 hours without it)

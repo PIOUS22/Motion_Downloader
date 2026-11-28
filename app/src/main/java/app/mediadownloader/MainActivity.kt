@@ -604,6 +604,7 @@ private fun ResultScreen(pad: PaddingValues, vm: MainViewModel, s: UiState, onDo
     val p = LocalPal.current
     val a = s.analysis
     if (a == null) { LaunchedEffect(Unit) { onDone(false) }; return }
+    var fname by remember(a.url) { mutableStateOf(safeName(a.title)) }
 
     val audio = PRESETS[s.presetIndex].isAudio
     val maxH = a.formats.mapNotNull { it.height }.maxOrNull()
@@ -734,6 +735,13 @@ private fun ResultScreen(pad: PaddingValues, vm: MainViewModel, s: UiState, onDo
                     shown.forEach { (n, code) -> TintChip(n, s.subsOn && s.subLang == code) { vm.setSubs(code) } }
                 }
             }
+            if (s.selectedOption != "playlist" && s.selectedOption != "pick") {
+                Label("File name")
+                OutlinedTextField(
+                    value = fname, onValueChange = { fname = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp), supportingText = { Text("You can change it here. The type (.mp4, .mp3) is added for you.") },
+                )
+            }
             if (s.status.isNotBlank() && s.statusIsError) Text(s.status, color = p.errFg, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
         }
@@ -753,7 +761,7 @@ private fun ResultScreen(pad: PaddingValues, vm: MainViewModel, s: UiState, onDo
                 }
                 Text(text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            BigButton("Download", { onDone(vm.download()) }, icon = Ic.Download)
+            BigButton("Download", { onDone(vm.download(fname)) }, icon = Ic.Download)
         }
     }
 }
@@ -855,6 +863,26 @@ private fun DownloadsScreen(pad: PaddingValues, all: List<DlItem>, filter: Strin
 @Composable
 private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
     val p = LocalPal.current
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming) {
+        var t by remember { mutableStateOf((d.customName ?: if (d.fileUrl != null) d.title.substringBeforeLast('.', d.title) else d.title)) }
+        AlertDialog(
+            onDismissRequest = { renaming = false }, containerColor = p.surface, title = { Text("Rename file") },
+            text = {
+                OutlinedTextField(
+                    value = t, onValueChange = { t = it }, singleLine = true, shape = RoundedCornerShape(14.dp),
+                    supportingText = { Text("The file type (.mp4 ...) stays the same") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val err = DownloadQueue.rename(ctx, d.id, t)
+                    if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() else renaming = false
+                }) { Text("Rename", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+        )
+    }
     Card {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(d.thumb, 72.dp, 52.dp)
@@ -867,6 +895,15 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                 Muted(sub, Modifier.padding(top = 2.dp), maxLines = 1)
             }
             if (d.status == "active" || d.status == "paused") Pill("${d.progress.toInt()}%", p.tint, p.onTint)
+            if (d.status != "done") {
+                var m2 by remember { mutableStateOf(false) }
+                Box {
+                    RoundIconButton(Ic.More, "More options", p.soft, p.text) { m2 = true }
+                    DropdownMenu(expanded = m2, onDismissRequest = { m2 = false }) {
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { m2 = false; renaming = true })
+                    }
+                }
+            }
         }
         when (d.status) {
             "active", "paused" -> {
@@ -897,6 +934,7 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                     Box {
                         RoundIconButton(Ic.More, "More options", p.soft, p.text) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
                             DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; History.remove(d.id) })
                         }
                     }

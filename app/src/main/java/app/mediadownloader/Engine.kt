@@ -260,11 +260,12 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
     private fun buildRequest(
         url: String, outDir: File, preset: Preset, isPlaylist: Boolean,
         items: List<Int>?, subs: SubOpts?, cookies: String?,
-        extra: List<Pair<String, String?>> = emptyList(),
+        outName: String? = null, extra: List<Pair<String, String?>> = emptyList(),
     ): YoutubeDLRequest {
         val r = YoutubeDLRequest(url)
-        val tmpl = if (isPlaylist) "%(playlist_title)s/%(playlist_index)03d - %(title)s.%(ext)s"
-        else "%(title)s.%(ext)s"
+        // one video: the file name is chosen by us (short enough for Android: max 255 bytes, Bangla letters use 3 each)
+        val tmpl = if (isPlaylist) "%(playlist_title).60s/%(playlist_index)03d - %(title).60s.%(ext)s"
+        else (outName ?: "media").replace("%", "%%") + ".%(ext)s"
         r.addOption("-o", File(outDir, tmpl).absolutePath)
         r.addOption("--newline")
         r.addOption("--no-mtime")
@@ -273,7 +274,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         r.addOption("--retries", 10)
         r.addOption("--fragment-retries", 10)
         r.addOption("--retry-sleep", 3)
-        r.addOption("--trim-filenames", 160)
+        r.addOption("--trim-filenames", if (isPlaylist) 60 else 100)
         r.addOption("--embed-metadata")
         if (isPlaylist) {
             r.addOption("--yes-playlist")
@@ -336,7 +337,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
 
     fun download(
         url: String, preset: Preset, isPlaylist: Boolean, items: List<Int>?,
-        subs: SubOpts?, cookies: String?, saveTree: Uri?, platform: String, tmpName: String, listener: DownloadListener,
+        subs: SubOpts?, cookies: String?, saveTree: Uri?, platform: String, tmpName: String,
+        outName: String?, finalName: () -> String?, listener: DownloadListener,
     ): DownloadResult {
         cancelRequested = false
         val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -354,7 +356,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         var error: String? = null
         var attempt = 0
         while (true) {
-            val req = buildRequest(url, tmp, preset, isPlaylist, items, subs, cookies, strategies[attempt])
+            val req = buildRequest(url, tmp, preset, isPlaylist, items, subs, cookies, outName, strategies[attempt])
 
             // progress bookkeeping (same idea as the desktop app: item x stream)
             var ord = 0
@@ -462,6 +464,14 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         // Internet dropped (nothing finished): keep the partial files so the download resumes later.
         if (error != null && isNetworkError(error) && !hasFinishedMedia(tmp)) {
             return DownloadResult(0, false, false, error, networkLost = true)
+        }
+
+        // the name was changed while downloading: rename the finished files
+        val fn = finalName()
+        if (!isPlaylist && outName != null && fn != null && fn != outName) {
+            tmp.walkTopDown().filter { it.isFile && it.name.startsWith(outName) }.toList().forEach { f ->
+                runCatching { f.renameTo(File(f.parentFile, fn + f.name.removePrefix(outName))) }
+            }
         }
 
         listener.status("Saving\u2026")
