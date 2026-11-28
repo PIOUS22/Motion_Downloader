@@ -37,13 +37,17 @@ jobs:
           name: MotionDownloader-apk
           path: MotionDownloader-*.apk
 
+      # The release notes come from the top section of app/src/main/assets/CHANGELOG.md
+      - name: Prepare release notes
+        run: awk '/^## /{n++} n==1' app/src/main/assets/CHANGELOG.md | sed '1s/.*/## What'"'"'s new/' > release-notes.md
+
       # Installed apps look for the newest release and offer the update.
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Motion Downloader 1.0.${{ github.run_number }}
-          body: Automatic build ${{ github.run_number }}
+          body_path: release-notes.md
           files: MotionDownloader-*.apk
 
       # Optional instant push to every phone (needs the FIREBASE_SERVICE_ACCOUNT secret, see OWNER_GUIDE.md).
