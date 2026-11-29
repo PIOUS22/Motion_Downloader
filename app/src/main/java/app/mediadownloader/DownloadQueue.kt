@@ -239,7 +239,7 @@ object DownloadQueue {
     /** Renames a download (also while it is pending / downloading / paused / failed, and the saved file when it is done). Returns an error text or null. */
     fun rename(ctx: Context, id: String, newName: String): String? {
         val it = History.get(id) ?: return "Not found"
-        val base = safeName(newName.trim(), 120)
+        val base = safeName(newName.trim())
         if (base.isEmpty()) return "Type a file name"
         val isFile = it.fileUrl != null
         if (it.status == "done") {
@@ -313,7 +313,8 @@ object DownloadQueue {
     fun retry(ctx: Context, id: String) {
         val it = History.get(id) ?: return
         if (it.status == "failed" || it.status == "cancelled") {
-            tmpDir(ctx, id).deleteRecursively()
+            // a failed download keeps its partial files and continues; a cancelled one has none left
+            if (it.status == "cancelled") tmpDir(ctx, id).deleteRecursively()
             History.resetForRetry(id)
             pump(ctx)
         }
@@ -321,5 +322,5 @@ object DownloadQueue {
 
     /** Folders to keep when cleaning leftovers at start-up. */
     fun keepDirNames(): Set<String> =
-        History.items.value.filter { it.status == "paused" || it.status == "pending" }.map { "dl-${it.id}" }.toSet()
+        History.items.value.filter { it.status == "paused" || it.status == "pending" || it.status == "failed" }.map { "dl-${it.id}" }.toSet()
 }

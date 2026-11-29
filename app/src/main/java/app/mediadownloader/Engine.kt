@@ -264,7 +264,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
     ): YoutubeDLRequest {
         val r = YoutubeDLRequest(url)
         // one video: the file name is chosen by us (short enough for Android: max 255 bytes, Bangla letters use 3 each)
-        val tmpl = if (isPlaylist) "%(playlist_title).60s/%(playlist_index)03d - %(title).60s.%(ext)s"
+        val tmpl = if (isPlaylist) "%(playlist_title).60s/%(title).80s.%(ext)s"
         else (outName ?: "media").replace("%", "%%") + ".%(ext)s"
         r.addOption("-o", File(outDir, tmpl).absolutePath)
         r.addOption("--newline")
@@ -274,7 +274,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         r.addOption("--retries", 10)
         r.addOption("--fragment-retries", 10)
         r.addOption("--retry-sleep", 3)
-        r.addOption("--trim-filenames", if (isPlaylist) 60 else 100)
+        if (isPlaylist) r.addOption("--trim-filenames", 80)
         r.addOption("--embed-metadata")
         if (isPlaylist) {
             r.addOption("--yes-playlist")
@@ -476,10 +476,10 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
 
         listener.status("Saving\u2026")
         val saved = runCatching { saveAll(tmp, saveTree, platform, preset.isAudio) }.getOrElse { e ->
-            tmp.deleteRecursively()
             return DownloadResult(0, false, false, "Could not save the file: ${e.message}")
         }
-        tmp.deleteRecursively()
+        // Failed with nothing saved: keep the partly downloaded files so "Retry" continues instead of starting again.
+        if (saved.count > 0 || error == null) tmp.deleteRecursively()
 
         // A playlist with --ignore-errors can fail partially: keep what worked.
         return if (saved.count == 0) DownloadResult(0, false, false, error ?: "The download failed.")
@@ -547,7 +547,11 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         val kind = if (isAudio) "Audio" else "Video"
         val plat = folderName(platform)
         val parts = if (flat) listOf(plat) else listOf(plat, kind)
-        if (saveTree != null) return saveToTree(tmp, files, saveTree, parts)
+        if (saveTree != null) {
+            // If the chosen folder can't be used (no permission, protected folder), fall back to Downloads instead of failing.
+            val r = runCatching { saveToTree(tmp, files, saveTree, parts) }
+            if (r.isSuccess) return r.getOrThrow()
+        }
 
         var n = 0
         var first: Uri? = null

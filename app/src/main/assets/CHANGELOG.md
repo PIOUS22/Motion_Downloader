@@ -1,6 +1,9 @@
 # Changelog
 
 ## What's new
+- If the chosen save folder can't be used, the file is saved in Downloads/MotionDownloader instead of failing
+- Retry after a failed download continues from where it stopped
+- File names are now just the video name: no playlist numbers, and long names are kept longer
 - Fixed "File name too long" (Errno 36) for long or Bangla titles
 - Rename option: in the download pop-up and result screen, and in Downloads (menu > Rename) while waiting, downloading or after it is done
 - New app icon

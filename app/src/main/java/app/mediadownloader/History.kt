@@ -222,7 +222,7 @@ object History {
 }
 
 /** A file name that is safe on Android: no forbidden characters and at most maxBytes bytes (Bangla etc. use 3 bytes per letter). */
-fun safeName(s: String, maxBytes: Int = 120): String {
+fun safeName(s: String, maxBytes: Int = 200): String {
     val t = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().trim('.')
     val sb = StringBuilder()
     var bytes = 0
