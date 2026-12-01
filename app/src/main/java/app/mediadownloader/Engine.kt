@@ -290,7 +290,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         items: List<Int>?, subs: SubOpts?, cookies: String?,
         outName: String? = null, extra: List<Pair<String, String?>> = emptyList(), urls: List<String>? = null,
     ): YoutubeDLRequest {
-        val r = if (urls != null && urls.size > 1) YoutubeDLRequest(urls) else YoutubeDLRequest(url)
+        val r = YoutubeDLRequest(url)
         // one video: the file name is chosen by us (short enough for Android: max 255 bytes, Bangla letters use 3 each)
         val tmpl = if (isPlaylist && Urls.host(url) in setOf("drive.google.com", "docs.google.com")) "%(title).80s.%(ext)s"
         else if (isPlaylist) "%(playlist_title).60s/%(title).80s.%(ext)s"

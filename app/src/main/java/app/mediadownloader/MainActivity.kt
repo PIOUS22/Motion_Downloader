@@ -958,7 +958,7 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                         RoundIconButton(Ic.Close, "Cancel download", p.errBg, p.errFg) { DownloadQueue.cancel(ctx, d.id) }
                     }
                 }
-                val allSubs by DownloadQueue.subs.collectAsState()
+                val allSubs by DownloadQueue.subProgress.collectAsState()
                 allSubs[d.id]?.takeIf { it.size > 1 }?.let { SubList(it) }
             }
             "pending" -> Row(verticalAlignment = Alignment.CenterVertically) {
