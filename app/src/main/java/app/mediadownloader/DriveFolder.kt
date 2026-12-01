@@ -16,29 +16,62 @@ object DriveFolder {
     private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     @Volatile private var cookie = ""
 
-    private fun call(key: String, request: String): String {
-        val body = "--$BOUNDARY\ncontent-type: application/http\ncontent-transfer-encoding: binary\n\nGET $request\n\n--$BOUNDARY\n"
-        val ct = java.net.URLEncoder.encode("multipart/mixed; boundary=\"$BOUNDARY\"", "UTF-8")
-        val u = URL("https://clients6.google.com/batch/drive/v2beta?%24ct=$ct&key=$key")
-        val c = u.openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
+    private fun send(u: String, post: Boolean, body: String?, ctype: String?): String {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.requestMethod = if (post) "POST" else "GET"
         c.connectTimeout = 20000
         c.readTimeout = 30000
-        c.doOutput = true
-        c.setRequestProperty("Content-Type", "text/plain;charset=UTF-8;")
+        if (post) c.doOutput = true
+        if (ctype != null) c.setRequestProperty("Content-Type", ctype)
         c.setRequestProperty("Origin", "https://drive.google.com")
         c.setRequestProperty("Referer", "https://drive.google.com/")
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Accept", "*/*")
         c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
-        c.outputStream.use { it.write(body.toByteArray()) }
+        if (post && body != null) c.outputStream.use { it.write(body.toByteArray()) }
         val code = c.responseCode
         if (code >= 400) {
-            val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(160) }.getOrNull() ?: ""
-            throw IllegalStateException("Google Drive answered HTTP $code. Make sure the folder is shared with \"Anyone with the link\". $msg")
+            val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(120) }.getOrNull() ?: ""
+            throw IllegalStateException("HTTP $code $msg")
         }
         return c.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    /** Google changes this private API from time to time, so a few request styles are tried one after another. */
+    private fun call(key: String, request: String): String {
+        val errors = mutableListOf<String>()
+        val path = request.removeSuffix(" HTTP/1.1")
+        val ct = java.net.URLEncoder.encode("multipart/mixed; boundary=\"$BOUNDARY\"", "UTF-8")
+        val attempts = listOf<() -> String>(
+            // A: plain GET of the same request
+            { send("https://clients6.google.com$path", false, null, null) },
+            // B: standard batch (CRLF, closing boundary, boundary in the header)
+            {
+                val b = "--$BOUNDARY\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\nGET $request\r\n\r\n--$BOUNDARY--\r\n"
+                send("https://clients6.google.com/batch/drive/v2beta?key=$key", true, b, "multipart/mixed; boundary=\"$BOUNDARY\"")
+            },
+            // C: what yt-dlp does (boundary in the query)
+            {
+                val b = "--$BOUNDARY\ncontent-type: application/http\ncontent-transfer-encoding: binary\n\nGET $request\n\n--$BOUNDARY\n"
+                send("https://clients6.google.com/batch/drive/v2beta?%24ct=$ct&key=$key", true, b, "text/plain;charset=UTF-8;")
+            },
+            // D: same as C but with CRLF and a closing boundary
+            {
+                val b = "--$BOUNDARY\r\ncontent-type: application/http\r\ncontent-transfer-encoding: binary\r\n\r\nGET $request\r\n\r\n--$BOUNDARY--\r\n"
+                send("https://clients6.google.com/batch/drive/v2beta?%24ct=$ct&key=$key", true, b, "text/plain;charset=UTF-8;")
+            },
+        )
+        for ((n, a) in attempts.withIndex()) {
+            try {
+                val t = a()
+                if (t.contains("\"items\"") || t.contains("\"kind\"")) return t
+                errors += "${'A' + n}: no data"
+            } catch (e: Exception) {
+                errors += "${'A' + n}: ${e.message?.take(140)}"
+            }
+        }
+        throw IllegalStateException("Google Drive refused the request. Make sure the folder is shared with \"Anyone with the link\". " + errors.joinToString(" | "))
     }
 
     private fun items(key: String, folderId: String): List<Triple<String, String, String>> {
@@ -48,10 +81,10 @@ object DriveFolder {
         while (guard++ < 40) {
             val req = REQUEST.replace("@@ID@@", folderId).replace("@@TOK@@", token).replace("@@KEY@@", key)
             val text = call(key, req)
-            val start = text.indexOf("\n{")
+            val start = text.indexOf('{')
             val end = text.lastIndexOf('}')
             if (start < 0 || end < start) break
-            val j = JSONObject(text.substring(start + 1, end + 1))
+            val j = JSONObject(text.substring(start, end + 1))
             val arr = j.optJSONArray("items") ?: break
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)

@@ -1,6 +1,7 @@
 # Changelog
 
 ## What's new
+- Google Drive folder: tries several request styles because Google changed its private API
 - Google Drive folder: better request to Drive and a clear error message when it refuses
 - Fixed the "expected string or bytes-like object" error when pasting a Google Drive folder link
 - New: paste a Google Drive folder link to download all its files, including sub-folders (public folders), saved under "Google Drive"
