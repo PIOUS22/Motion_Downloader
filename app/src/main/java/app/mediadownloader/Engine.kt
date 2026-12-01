@@ -264,7 +264,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
     ): YoutubeDLRequest {
         val r = YoutubeDLRequest(url)
         // one video: the file name is chosen by us (short enough for Android: max 255 bytes, Bangla letters use 3 each)
-        val tmpl = if (isPlaylist) "%(playlist_title).60s/%(title).80s.%(ext)s"
+        val tmpl = if (isPlaylist && Urls.host(url) in setOf("drive.google.com", "docs.google.com")) "%(title).80s.%(ext)s"
+        else if (isPlaylist) "%(playlist_title).60s/%(title).80s.%(ext)s"
         else (outName ?: "media").replace("%", "%%") + ".%(ext)s"
         r.addOption("-o", File(outDir, tmpl).absolutePath)
         r.addOption("--newline")
@@ -355,12 +356,20 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                 remote + listOf("--extractor-args" to "youtube:player_client=web_safari,mweb,web_embedded"),
             ) else listOf(emptyList())
 
-        var error: String? = null
-        // remember which download method worked last time, so Resume continues the same partial files
         val stratFile = File(base, "$tmpName.strat")
+        // Google Drive folder: find the sub-folders too and download each one into its own directory
+        val targets: List<Pair<String, String>> =
+            if (isPlaylist && items.isNullOrEmpty() && DriveFolder.isFolderUrl(url))
+                DriveFolder.expand(url).ifEmpty { listOf("" to url) } else listOf("" to url)
+        val targetErrors = mutableListOf<String>()
+        var error: String? = null
+        for ((relDir, curUrl) in targets) {
+        val outDir = File(tmp, relDir).also { it.mkdirs() }
+        error = null
+        // remember which download method worked last time, so Resume continues the same partial files
         var attempt = runCatching { stratFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, strategies.size - 1)
         while (true) {
-            val req = buildRequest(url, tmp, preset, isPlaylist, items, subs, cookies, outName, strategies[attempt])
+            val req = buildRequest(curUrl, outDir, preset, isPlaylist, items, subs, cookies, outName, strategies[attempt])
 
             // progress bookkeeping (same idea as the desktop app: item x stream)
             var ord = 0
@@ -468,6 +477,10 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             }
             break
         }
+        if (cancelRequested) break
+        error?.let { targetErrors += it }
+        }
+        if (!cancelRequested) error = targetErrors.lastOrNull()
 
         if (cancelRequested) {
             if (!preserveTmp) tmp.deleteRecursively()
