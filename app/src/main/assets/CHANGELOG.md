@@ -1,6 +1,7 @@
 # Changelog
 
 ## What's new
+- Google Drive folder: files are downloaded directly from Drive, so any file type works (not only videos)
 - Private Google Drive folders: sign in to Google in the app browser, then paste the folder link; the browser no longer shows up as a WebView so Google allows sign-in
 - Google Drive folder: tries several request styles because Google changed its private API
 - Google Drive folder: better request to Drive and a clear error message when it refuses

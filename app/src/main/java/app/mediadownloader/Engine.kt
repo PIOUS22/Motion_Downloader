@@ -384,18 +384,23 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         // Google Drive folder: list it ourselves (yt-dlp's folder support is first-level only and breaks often);
         // every sub-folder becomes its own directory
         val driveFolder = isPlaylist && DriveFolder.isFolderUrl(url)
-        val targets: List<Pair<String, List<String>>> = if (driveFolder) {
+        // Drive files are fetched directly (works for any file type, yt-dlp only knows videos)
+        val driveFiles = mutableListOf<Triple<String, String, String>>()   // (sub-folder, file id, title)
+        if (driveFolder) {
             var n = 0
             val pick = items?.toSet()
-            DriveFolder.scan(url).mapNotNull { node ->
-                val urls = node.files.filter { n++; pick == null || (n in pick) }.map { DriveFolder.fileUrl(it.first) }
-                if (urls.isEmpty()) null else node.rel to urls
-            }.ifEmpty { throw IllegalStateException("No downloadable files found in this Google Drive folder") }
-        } else listOf("" to listOf(url))
+            for (node in DriveFolder.scan(url)) for ((id, title) in node.files) {
+                n++
+                if (pick == null || n in pick) driveFiles += Triple(node.rel, id, title)
+            }
+            if (driveFiles.isEmpty()) throw IllegalStateException("No downloadable files found in this Google Drive folder")
+        }
+        val targets: List<Pair<String, List<String>>> = if (driveFolder) emptyList() else listOf("" to listOf(url))
         val targetErrors = mutableListOf<String>()
         // private Drive files: use the Google sign-in done in the app browser
         val dlCookies = if (Urls.host(url).let { it == "drive.google.com" || it == "docs.google.com" }) (GoogleAuth.cookieFile(ctx) ?: cookies) else cookies
         var error: String? = null
+        if (driveFolder) error = DriveFolder.download(driveFiles, tmp, listener) { cancelRequested }
         for ((relDir, curUrls) in targets) {
         val outDir = File(tmp, relDir).also { it.mkdirs() }
         error = null
@@ -513,7 +518,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         if (cancelRequested) break
         error?.let { targetErrors += it }
         }
-        if (!cancelRequested) error = targetErrors.lastOrNull()
+        if (!cancelRequested && !driveFolder) error = targetErrors.lastOrNull()
 
         if (cancelRequested) {
             if (!preserveTmp) tmp.deleteRecursively()

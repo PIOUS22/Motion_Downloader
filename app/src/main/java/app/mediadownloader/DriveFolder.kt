@@ -135,4 +135,69 @@ object DriveFolder {
     }
 
     fun fileUrl(id: String) = "https://drive.google.com/file/d/$id/view"
+
+    /** Downloads the files straight from Drive (resumes partly downloaded files). Returns an error text or null. */
+    fun download(files: List<Triple<String, String, String>>, tmp: java.io.File, listener: DownloadListener, cancelled: () -> Boolean): String? {
+        var failed = 0
+        var lastError: String? = null
+        for ((idx, f) in files.withIndex()) {
+            if (cancelled()) return null
+            val (rel, id, title) = f
+            val dir = java.io.File(tmp, rel).also { it.mkdirs() }
+            val name = safeFile(safeName(title).ifEmpty { id })
+            val done = java.io.File(dir, name)
+            if (done.exists() && done.length() > 0) continue          // finished earlier (resume)
+            val part = java.io.File(dir, "$name.part")
+            try {
+                var have = if (part.exists()) part.length() else 0L
+                val u = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.connectTimeout = 20000
+                c.readTimeout = 30000
+                c.instanceFollowRedirects = true
+                c.setRequestProperty("User-Agent", UA)
+                GoogleAuth.cookie().takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
+                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+                val code = c.responseCode
+                if (code == 416) { part.renameTo(done); continue }
+                if (code != 200 && code != 206) throw IllegalStateException(
+                    if (code == 404 || code == 403 || code == 401) "No permission for \"$title\" (HTTP $code). If it is private, sign in to Google in the app browser first."
+                    else "HTTP $code for \"$title\"")
+                if ((c.contentType ?: "").startsWith("text/html"))
+                    throw IllegalStateException("Google Drive did not give the file \"$title\" (download limit reached or no permission). Try again later or sign in to Google in the app browser.")
+                if (code == 200 && have > 0) { have = 0; part.delete() }
+                val total = c.contentLengthLong.let { if (it > 0) it + have else -1L }
+                var got = have
+                var lastT = 0L
+                c.inputStream.use { input ->
+                    java.io.FileOutputStream(part, have > 0).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (!cancelled()) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            got += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastT > 500) {
+                                lastT = now
+                                val frac = if (total > 0) got.toFloat() / total else 0f
+                                listener.progress(minOf(99.9f, (idx + frac) * 100f / files.size), "Downloading ${idx + 1} of ${files.size}: $title",
+                                    fmtSize(got) + (if (total > 0) " of ${fmtSize(total)}" else ""))
+                            }
+                        }
+                    }
+                }
+                if (cancelled()) return null
+                if (total > 0 && got < total) throw java.io.IOException("Connection lost")
+                part.renameTo(done)
+            } catch (e: java.io.IOException) {
+                if (cancelled()) return null
+                return "Connection problem: ${e.message}"       // partial file is kept, Retry continues
+            } catch (e: Exception) {
+                failed++
+                lastError = e.message
+            }
+        }
+        return if (failed > 0 && failed == files.size) lastError else null
+    }
 }
