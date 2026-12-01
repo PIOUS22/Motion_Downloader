@@ -50,28 +50,35 @@ object DriveFolder {
         return out
     }
 
-    /** Returns (relative folder path, folder url) for the folder itself and every sub-folder. Empty list = could not read it. */
-    fun expand(url: String, maxFolders: Int = 200, maxDepth: Int = 8): List<Pair<String, String>> {
-        val root = folderId(url) ?: return emptyList()
-        return runCatching {
-            val conn = URL("https://drive.google.com/drive/folders/$root").openConnection()
-            conn.connectTimeout = 20000
-            conn.readTimeout = 30000
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
-            val page = conn.getInputStream().bufferedReader().use { it.readText() }
-            val key = Regex("\"(\\w{39})\"").find(page)?.groupValues?.get(1) ?: return@runCatching emptyList<Pair<String, String>>()
-            val result = mutableListOf("" to "https://drive.google.com/drive/folders/$root")
-            fun walk(id: String, rel: String, depth: Int) {
-                if (depth >= maxDepth) return
-                for ((cid, title, mime) in items(key, id)) {
-                    if (mime != "application/vnd.google-apps.folder" || result.size >= maxFolders) continue
-                    val r = (if (rel.isEmpty()) "" else "$rel/") + safeName(title).ifEmpty { cid.take(8) }
-                    result += r to "https://drive.google.com/drive/folders/$cid"
-                    walk(cid, r, depth + 1)
-                }
+    class Node(val rel: String, val files: List<Pair<String, String>>)   // files = (id, title)
+
+    /** Reads the folder and all sub-folders. Order is stable, so "pick" numbers match between analysis and download. */
+    fun scan(url: String, maxFiles: Int = 3000, maxDepth: Int = 8): List<Node> {
+        val root = folderId(url) ?: throw IllegalStateException("Not a Google Drive folder link")
+        val conn = URL("https://drive.google.com/drive/folders/$root").openConnection()
+        conn.connectTimeout = 20000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
+        val page = try { conn.getInputStream().bufferedReader().use { it.readText() } }
+        catch (e: Exception) { throw IllegalStateException("Cannot open this Google Drive folder. Share it with \"Anyone with the link\" and try again.") }
+        val key = Regex("\"(\\w{39})\"").find(page)?.groupValues?.get(1)
+            ?: throw IllegalStateException("Cannot read this Google Drive folder. Share it with \"Anyone with the link\" and try again.")
+        val nodes = mutableListOf<Node>()
+        var total = 0
+        fun walk(id: String, rel: String, depth: Int) {
+            val all = items(key, id)
+            val files = all.filter { !it.third.startsWith("application/vnd.google-apps.") }.map { it.first to it.second }
+            total += files.size
+            nodes += Node(rel, files)
+            if (depth >= maxDepth) return
+            for ((cid, title, mime) in all) {
+                if (mime != "application/vnd.google-apps.folder" || total >= maxFiles) continue
+                walk(cid, (if (rel.isEmpty()) "" else "$rel/") + safeName(title).ifEmpty { cid.take(8) }, depth + 1)
             }
-            walk(root, "", 0)
-            result.toList()
-        }.getOrDefault(emptyList())
+        }
+        walk(root, "", 0)
+        return nodes
     }
+
+    fun fileUrl(id: String) = "https://drive.google.com/file/d/$id/view"
 }

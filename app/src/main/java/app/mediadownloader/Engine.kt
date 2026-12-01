@@ -174,6 +174,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         val yt = Urls.isYoutube(url)
         val (listId, videoId) = if (yt) Urls.youtubeIds(url) else (null to null)
 
+        if (DriveFolder.isFolderUrl(url)) return analyzeDriveFolder(url)
+
         var kind = "video"
         var playlistUrl: String? = null
         var playlistTitle: String? = null
@@ -249,8 +251,30 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         )
     }
 
+    private fun driveEntries(url: String): List<Entry> {
+        val out = mutableListOf<Entry>()
+        var i = 0
+        for (node in DriveFolder.scan(url)) for ((id, title) in node.files) {
+            i++
+            out += Entry(i, id, (if (node.rel.isEmpty()) "" else node.rel + "/") + title, null, DriveFolder.fileUrl(id))
+        }
+        return out
+    }
+
+    private fun analyzeDriveFolder(url: String): Analysis {
+        val entries = driveEntries(url)
+        if (entries.isEmpty()) throw IllegalStateException("No downloadable files found in this Google Drive folder")
+        val (platform, color) = Urls.platform(url, "")
+        return Analysis(
+            url = url, isYoutube = false, kind = "playlist", playlistUrl = url, playlistTitle = "Google Drive folder",
+            playlistCount = entries.size, entries = entries, title = "Google Drive folder", uploader = "",
+            duration = null, thumb = null, platform = platform, platformColor = color,
+        )
+    }
+
     /** Loads the video list of a playlist (used when the picker is opened and the list is empty). */
     fun loadEntries(playlistUrl: String, cookies: String?): List<Entry> {
+        if (DriveFolder.isFolderUrl(playlistUrl)) return driveEntries(playlistUrl)
         val info = json(playlistUrl, cookies, "--flat-playlist")
         return entryList(info, Urls.isYoutube(playlistUrl))
     }
@@ -260,9 +284,9 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
     private fun buildRequest(
         url: String, outDir: File, preset: Preset, isPlaylist: Boolean,
         items: List<Int>?, subs: SubOpts?, cookies: String?,
-        outName: String? = null, extra: List<Pair<String, String?>> = emptyList(),
+        outName: String? = null, extra: List<Pair<String, String?>> = emptyList(), urls: List<String>? = null,
     ): YoutubeDLRequest {
-        val r = YoutubeDLRequest(url)
+        val r = if (urls != null && urls.size > 1) YoutubeDLRequest(urls) else YoutubeDLRequest(url)
         // one video: the file name is chosen by us (short enough for Android: max 255 bytes, Bangla letters use 3 each)
         val tmpl = if (isPlaylist && Urls.host(url) in setOf("drive.google.com", "docs.google.com")) "%(title).80s.%(ext)s"
         else if (isPlaylist) "%(playlist_title).60s/%(title).80s.%(ext)s"
@@ -357,19 +381,26 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             ) else listOf(emptyList())
 
         val stratFile = File(base, "$tmpName.strat")
-        // Google Drive folder: find the sub-folders too and download each one into its own directory
-        val targets: List<Pair<String, String>> =
-            if (isPlaylist && items.isNullOrEmpty() && DriveFolder.isFolderUrl(url))
-                DriveFolder.expand(url).ifEmpty { listOf("" to url) } else listOf("" to url)
+        // Google Drive folder: list it ourselves (yt-dlp's folder support is first-level only and breaks often);
+        // every sub-folder becomes its own directory
+        val driveFolder = isPlaylist && DriveFolder.isFolderUrl(url)
+        val targets: List<Pair<String, List<String>>> = if (driveFolder) {
+            var n = 0
+            val pick = items?.toSet()
+            DriveFolder.scan(url).mapNotNull { node ->
+                val urls = node.files.filter { n++; pick == null || (n in pick) }.map { DriveFolder.fileUrl(it.first) }
+                if (urls.isEmpty()) null else node.rel to urls
+            }.ifEmpty { throw IllegalStateException("No downloadable files found in this Google Drive folder") }
+        } else listOf("" to listOf(url))
         val targetErrors = mutableListOf<String>()
         var error: String? = null
-        for ((relDir, curUrl) in targets) {
+        for ((relDir, curUrls) in targets) {
         val outDir = File(tmp, relDir).also { it.mkdirs() }
         error = null
         // remember which download method worked last time, so Resume continues the same partial files
         var attempt = runCatching { stratFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, strategies.size - 1)
         while (true) {
-            val req = buildRequest(curUrl, outDir, preset, isPlaylist, items, subs, cookies, outName, strategies[attempt])
+            val req = buildRequest(curUrls.first(), outDir, preset, isPlaylist, if (driveFolder) null else items, subs, cookies, outName, strategies[attempt], curUrls)
 
             // progress bookkeeping (same idea as the desktop app: item x stream)
             var ord = 0

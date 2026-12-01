@@ -1,6 +1,7 @@
 # Changelog
 
 ## What's new
+- Fixed the "expected string or bytes-like object" error when pasting a Google Drive folder link
 - New: paste a Google Drive folder link to download all its files, including sub-folders (public folders), saved under "Google Drive"
 - New: "Open folder" and "Copy file path" in the menu of a finished download
 - Pause then Resume continues from where it stopped (progress no longer jumps back)
