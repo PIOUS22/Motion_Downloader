@@ -116,6 +116,12 @@ class ShareActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+        val driveIds = DriveFile.ids(text)
+        if (driveIds.isNotEmpty()) {            // one or many Google Drive files: download them directly
+            Toast.makeText(this, "Adding ${driveIds.size} Google Drive download(s)\u2026", Toast.LENGTH_SHORT).show()
+            DriveFile.queue(this, driveIds) { finish() }
+            return
+        }
         url = Urls.normalize(text)
         if (!url.startsWith("http")) {
             Toast.makeText(this, "No link found in the shared text", Toast.LENGTH_SHORT).show()

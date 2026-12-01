@@ -1,6 +1,7 @@
 # Changelog
 
 ## What's new
+- Sharing many Google Drive files at once now downloads all of them (each file separately); single Drive file links download directly too
 - Google Drive folder: files are downloaded directly from Drive, so any file type works (not only videos)
 - Private Google Drive folders: sign in to Google in the app browser, then paste the folder link; the browser no longer shows up as a WebView so Google allows sign-in
 - Google Drive folder: tries several request styles because Google changed its private API

@@ -106,10 +106,14 @@ object DownloadQueue {
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = true
             item.fileUa?.let { conn.setRequestProperty("User-Agent", it) }
-            item.fileCookie?.let { conn.setRequestProperty("Cookie", it) }
+            val isDrive = item.fileUrl?.contains("usercontent.google.com") == true
+            (if (isDrive) GoogleAuth.cookie().ifEmpty { item.fileCookie ?: "" } else item.fileCookie)?.takeIf { it.isNotEmpty() }
+                ?.let { conn.setRequestProperty("Cookie", it) }
             if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
             val code = conn.responseCode
             if (code != 200 && code != 206) return DownloadResult(0, false, false, "The server answered HTTP $code")
+            if (isDrive && (conn.contentType ?: "").startsWith("text/html"))
+                return DownloadResult(0, false, false, "Google Drive did not give the file (no permission or download limit). Sign in to Google in the app browser and press Retry.")
             if (code == 200 && have > 0) { have = 0; part.delete() }      // server ignored the resume request
             val total = conn.contentLengthLong.let { if (it > 0) it + have else -1L }
             var done = have

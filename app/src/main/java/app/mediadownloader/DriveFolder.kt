@@ -201,3 +201,45 @@ object DriveFolder {
         return if (failed > 0 && failed == files.size) lastError else null
     }
 }
+
+/** Single Google Drive file links (also several at once, e.g. when many files are shared from the Drive app). */
+object DriveFile {
+    private val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    private val R1 = Regex("(?:drive|docs)\\.google\\.com/file/(?:u/\\d+/)?d/([\\w-]{20,})")
+    private val R2 = Regex("(?:drive|docs)\\.google\\.com/(?:open|uc)\\?[^\\s]*?\\bid=([\\w-]{20,})")
+
+    fun ids(text: String): List<String> =
+        (R1.findAll(text).map { it.groupValues[1] } + R2.findAll(text).map { it.groupValues[1] }).distinct().toList()
+
+    fun directUrl(id: String) = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+
+    private fun title(id: String): String {
+        val fallback = "Drive file ${id.take(6)}"
+        return runCatching {
+            val c = URL("https://drive.google.com/file/d/$id/view").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", UA)
+            GoogleAuth.cookie().takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
+            val html = c.inputStream.bufferedReader().use { it.readText() }
+            val t = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)?.trim() ?: return fallback
+            val name = t.removeSuffix("- Google Drive").trim()
+                .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+            if (name.isEmpty() || name.contains("Sign in", true) || name.contains("Sign-in", true) || name.startsWith("Google Drive")) fallback else name
+        }.getOrDefault(fallback)
+    }
+
+    /** Adds one download per file. Names are read in the background; onDone(count) runs on the main thread afterwards. */
+    fun queue(ctx: android.content.Context, ids: List<String>, onDone: (Int) -> Unit) {
+        val app = ctx.applicationContext
+        Thread {
+            val cookie = GoogleAuth.cookie().takeIf { it.isNotEmpty() }
+            for (id in ids) {
+                val name = title(id)
+                DownloadQueue.enqueue(app, newFileJob(directUrl(id), name, 0, UA, cookie, AppPrefs.wifiOnly(app), true), true)
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onDone(ids.size) }
+        }.start()
+    }
+}
+

@@ -342,6 +342,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun analyze() {
         val s = _ui.value
         if (s.analyzing || s.updating) return
+        val driveIds = DriveFile.ids(s.url)
+        if (driveIds.isNotEmpty()) {            // one or many Google Drive files: download them directly
+            _ui.update { it.copy(analyzing = true, status = "Adding ${driveIds.size} Google Drive download(s)\u2026", statusIsError = false) }
+            DriveFile.queue(ctx, driveIds) { n ->
+                _ui.update { it.copy(analyzing = false, status = "Added $n download(s) - see the Downloads tab", statusIsError = false) }
+            }
+            return
+        }
         val url = Urls.normalize(s.url)
         if (!url.startsWith("http")) {
             _ui.update { it.copy(status = "Please paste a valid link first.", statusIsError = true) }
