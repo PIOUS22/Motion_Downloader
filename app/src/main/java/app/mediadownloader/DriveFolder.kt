@@ -28,7 +28,9 @@ object DriveFolder {
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Accept", "*/*")
         c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-        if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
+        val ck = GoogleAuth.cookie().ifEmpty { cookie }
+        if (ck.isNotEmpty()) c.setRequestProperty("Cookie", ck)
+        GoogleAuth.authHeader()?.let { c.setRequestProperty("Authorization", it); c.setRequestProperty("X-Goog-AuthUser", "0") }
         if (post && body != null) c.outputStream.use { it.write(body.toByteArray()) }
         val code = c.responseCode
         if (code >= 400) {
@@ -71,7 +73,7 @@ object DriveFolder {
                 errors += "${'A' + n}: ${e.message?.take(140)}"
             }
         }
-        throw IllegalStateException("Google Drive refused the request. Make sure the folder is shared with \"Anyone with the link\". " + errors.joinToString(" | "))
+        throw IllegalStateException("Google Drive refused the request. If the folder is private, open the browser (globe button), sign in to Google on drive.google.com, then paste the link again. " + errors.joinToString(" | "))
     }
 
     private fun items(key: String, folderId: String): List<Triple<String, String, String>> {
@@ -106,14 +108,15 @@ object DriveFolder {
         conn.readTimeout = 30000
         conn.setRequestProperty("User-Agent", UA)
         conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        GoogleAuth.cookie().takeIf { it.isNotEmpty() }?.let { conn.setRequestProperty("Cookie", it) }
         val page = try {
             val t = conn.getInputStream().bufferedReader().use { it.readText() }
             cookie = (conn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
             t
         }
-        catch (e: Exception) { throw IllegalStateException("Cannot open this Google Drive folder. Share it with \"Anyone with the link\" and try again.") }
+        catch (e: Exception) { throw IllegalStateException("Cannot open this Google Drive folder. If it is private: open the browser (globe button), sign in to Google on drive.google.com, then paste the link again.") }
         val key = Regex("\"(\\w{39})\"").find(page)?.groupValues?.get(1)
-            ?: throw IllegalStateException("Cannot read this Google Drive folder. Share it with \"Anyone with the link\" and try again.")
+            ?: throw IllegalStateException("Cannot read this Google Drive folder. If it is private: open the browser (globe button), sign in to Google on drive.google.com, then paste the link again.")
         val nodes = mutableListOf<Node>()
         var total = 0
         fun walk(id: String, rel: String, depth: Int) {

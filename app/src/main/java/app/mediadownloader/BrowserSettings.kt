@@ -86,7 +86,8 @@ object BPrefs {
             s.displayZoomControls = false
             s.layoutAlgorithm = if (bool(ctx, "reflow", false)) WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING else WebSettings.LayoutAlgorithm.NORMAL
             s.defaultTextEncodingName = str(ctx, "enc", "UTF-8")
-            s.userAgentString = if (str(ctx, "ua", "default") == "desktop") DESKTOP_UA else WebSettings.getDefaultUserAgent(ctx)
+            s.userAgentString = if (str(ctx, "ua", "default") == "desktop") DESKTOP_UA
+                else WebSettings.getDefaultUserAgent(ctx).replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")   // Google refuses sign-in in a "WebView"
             if (Build.VERSION.SDK_INT >= 26) s.safeBrowsingEnabled = bool(ctx, "safe", true)
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(bool(ctx, "cookies", true))

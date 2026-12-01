@@ -393,6 +393,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             }.ifEmpty { throw IllegalStateException("No downloadable files found in this Google Drive folder") }
         } else listOf("" to listOf(url))
         val targetErrors = mutableListOf<String>()
+        // private Drive files: use the Google sign-in done in the app browser
+        val dlCookies = if (Urls.host(url).let { it == "drive.google.com" || it == "docs.google.com" }) (GoogleAuth.cookieFile(ctx) ?: cookies) else cookies
         var error: String? = null
         for ((relDir, curUrls) in targets) {
         val outDir = File(tmp, relDir).also { it.mkdirs() }
@@ -400,7 +402,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         // remember which download method worked last time, so Resume continues the same partial files
         var attempt = runCatching { stratFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, strategies.size - 1)
         while (true) {
-            val req = buildRequest(curUrls.first(), outDir, preset, isPlaylist, if (driveFolder) null else items, subs, cookies, outName, strategies[attempt], curUrls)
+            val req = buildRequest(curUrls.first(), outDir, preset, isPlaylist, if (driveFolder) null else items, subs, dlCookies, outName, strategies[attempt], curUrls)
 
             // progress bookkeeping (same idea as the desktop app: item x stream)
             var ord = 0
