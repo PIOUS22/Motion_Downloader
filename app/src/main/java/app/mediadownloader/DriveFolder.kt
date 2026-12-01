@@ -13,6 +13,9 @@ object DriveFolder {
 
     fun folderId(url: String): String? = Regex("/drive/folders/([\\w-]{28,})").find(url)?.groupValues?.get(1)
 
+    private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    @Volatile private var cookie = ""
+
     private fun call(key: String, request: String): String {
         val body = "--$BOUNDARY\ncontent-type: application/http\ncontent-transfer-encoding: binary\n\nGET $request\n\n--$BOUNDARY\n"
         val ct = java.net.URLEncoder.encode("multipart/mixed; boundary=\"$BOUNDARY\"", "UTF-8")
@@ -24,7 +27,17 @@ object DriveFolder {
         c.doOutput = true
         c.setRequestProperty("Content-Type", "text/plain;charset=UTF-8;")
         c.setRequestProperty("Origin", "https://drive.google.com")
+        c.setRequestProperty("Referer", "https://drive.google.com/")
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Accept", "*/*")
+        c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
         c.outputStream.use { it.write(body.toByteArray()) }
+        val code = c.responseCode
+        if (code >= 400) {
+            val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(160) }.getOrNull() ?: ""
+            throw IllegalStateException("Google Drive answered HTTP $code. Make sure the folder is shared with \"Anyone with the link\". $msg")
+        }
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
@@ -58,8 +71,13 @@ object DriveFolder {
         val conn = URL("https://drive.google.com/drive/folders/$root").openConnection()
         conn.connectTimeout = 20000
         conn.readTimeout = 30000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
-        val page = try { conn.getInputStream().bufferedReader().use { it.readText() } }
+        conn.setRequestProperty("User-Agent", UA)
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        val page = try {
+            val t = conn.getInputStream().bufferedReader().use { it.readText() }
+            cookie = (conn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
+            t
+        }
         catch (e: Exception) { throw IllegalStateException("Cannot open this Google Drive folder. Share it with \"Anyone with the link\" and try again.") }
         val key = Regex("\"(\\w{39})\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Cannot read this Google Drive folder. Share it with \"Anyone with the link\" and try again.")
