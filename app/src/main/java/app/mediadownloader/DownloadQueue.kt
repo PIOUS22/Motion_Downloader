@@ -16,6 +16,8 @@ object DownloadQueue {
     private val engines = ConcurrentHashMap<String, Engine>()
     private val userStop = ConcurrentHashMap<String, String>()   // job id -> "pause" | "cancel"
     private val lock = Any()
+    /** Live per-video progress of playlists / folders (job id -> list), shown in the Downloads tab. */
+    val subs = kotlinx.coroutines.flow.MutableStateFlow<Map<String, List<SubItem>>>(emptyMap())
     private val fileStops = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
     private val netFail = ConcurrentHashMap<String, Long>()       // job id -> time the internet dropped
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -193,6 +195,8 @@ object DownloadQueue {
                 if (item.isPlaylist) null else safeName(item.customName ?: item.title).ifEmpty { "media" },
                 { History.get(id)?.customName?.let { safeName(it) }?.takeIf { it.isNotEmpty() } },
                 object : DownloadListener {
+                    override fun items(list: List<SubItem>) { subs.value = subs.value + (id to list) }
+
                     override fun progress(percent: Float, headline: String, detail: String) {
                         History.progress(id, percent, prettyDetail(detail))
                         val now = System.currentTimeMillis()
@@ -213,6 +217,7 @@ object DownloadQueue {
             res = DownloadResult(0, false, false, cleanError(e))
         }
         engines.remove(id)
+        subs.value = subs.value - id
         try {
             if (res.networkLost && userStop[id] == null) {
                 // Internet dropped: keep the partial file and continue automatically when it is back.

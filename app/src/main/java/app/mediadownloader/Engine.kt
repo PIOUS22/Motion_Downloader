@@ -15,7 +15,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** One video of a playlist / one file of a folder, for the per-item progress list. state: wait | active | done | fail */
+data class SubItem(val name: String, val pct: Float, val state: String)
+
 interface DownloadListener {
+    fun items(list: List<SubItem>) {}
     fun progress(percent: Float, headline: String, detail: String)
     fun status(text: String)
     fun log(line: String) {}
@@ -397,6 +401,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         }
         val targets: List<Pair<String, List<String>>> = if (driveFolder) emptyList() else listOf("" to listOf(url))
         val targetErrors = mutableListOf<String>()
+        val subMap = java.util.TreeMap<Int, SubItem>()
+        var lastSubEmit = 0L
         // private Drive files: use the Google sign-in done in the app browser
         val dlCookies = if (Urls.host(url).let { it == "drive.google.com" || it == "docs.google.com" }) (GoogleAuth.cookieFile(ctx) ?: cookies) else cookies
         var error: String? = null
@@ -452,6 +458,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                             val m = itemRe.find(line)!!
                             ord = m.groupValues[1].toInt()
                             total = m.groupValues[2].toInt()
+                            for (kk in 1 until ord) subMap[kk]?.let { if (it.state == "active") subMap[kk] = it.copy(pct = 100f, state = "done") }
                             streamIdx = 0
                             lastDest = null
                         }
@@ -488,6 +495,11 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                         val overall = if (isPlaylist && t != null && t > 0 && ord > 0)
                             ((ord - 1) + item) / t else item
                         val now = System.currentTimeMillis()
+                        if (isPlaylist && !driveFolder && ord > 0 && t != null && now - lastSubEmit > 400) {
+                            lastSubEmit = now
+                            subMap[ord] = SubItem(title, item * 100f, "active")
+                            listener.items((1..t).map { subMap[it] ?: SubItem("Video $it", 0f, "wait") })
+                        }
                         if (now - lastEmit > 120 || frac >= 1f) {
                             lastEmit = now
                             val head = if (isPlaylist && t != null && ord > 0) "Downloading $ord of $t: $title"

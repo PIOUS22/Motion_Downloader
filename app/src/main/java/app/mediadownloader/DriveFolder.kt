@@ -136,9 +136,37 @@ object DriveFolder {
 
     fun fileUrl(id: String) = "https://drive.google.com/file/d/$id/view"
 
+    /** One request for a Drive file. Handles the "can't scan for viruses" page by following its form. */
+    private fun open(id: String, have: Long): HttpURLConnection {
+        var u = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+        repeat(2) {
+            val c = URL(u).openConnection() as HttpURLConnection
+            c.connectTimeout = 20000
+            c.readTimeout = 30000
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", UA)
+            GoogleAuth.cookie().takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
+            if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+            val code = c.responseCode
+            if (code == 200 && (c.contentType ?: "").startsWith("text/html")) {
+                val html = c.inputStream.bufferedReader().use { it.readText() }
+                val fields = Regex("name=\"(\\w+)\"\\s+value=\"([^\"]*)\"").findAll(html).associate { it.groupValues[1] to it.groupValues[2] }
+                if (it == 0 && fields.containsKey("uuid") || it == 0 && fields.containsKey("confirm")) {
+                    u = "https://drive.usercontent.google.com/download?" + fields.entries.joinToString("&") { (a, b) -> "$a=${java.net.URLEncoder.encode(b.replace("&amp;", "&"), "UTF-8")}" }
+                    return@repeat
+                }
+                throw IllegalStateException("Google Drive did not give the file (download limit reached or no permission)")
+            }
+            return c
+        }
+        throw IllegalStateException("Google Drive did not give the file (download limit reached or no permission)")
+    }
+
     /** Downloads the files straight from Drive (resumes partly downloaded files). Returns an error text or null. */
     fun download(files: List<Triple<String, String, String>>, tmp: java.io.File, listener: DownloadListener, cancelled: () -> Boolean): String? {
-        var failed = 0
+        val subs = files.map { SubItem(it.third, 0f, "wait") }.toMutableList()
+        listener.items(subs.toList())
+        val failedNames = mutableListOf<String>()
         var lastError: String? = null
         for ((idx, f) in files.withIndex()) {
             if (cancelled()) return null
@@ -146,59 +174,66 @@ object DriveFolder {
             val dir = java.io.File(tmp, rel).also { it.mkdirs() }
             val name = safeFile(safeName(title).ifEmpty { id })
             val done = java.io.File(dir, name)
-            if (done.exists() && done.length() > 0) continue          // finished earlier (resume)
+            if (done.exists() && done.length() > 0) {            // finished earlier (resume)
+                subs[idx] = SubItem(title, 100f, "done"); listener.items(subs.toList()); continue
+            }
             val part = java.io.File(dir, "$name.part")
-            try {
-                var have = if (part.exists()) part.length() else 0L
-                val u = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
-                val c = URL(u).openConnection() as HttpURLConnection
-                c.connectTimeout = 20000
-                c.readTimeout = 30000
-                c.instanceFollowRedirects = true
-                c.setRequestProperty("User-Agent", UA)
-                GoogleAuth.cookie().takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
-                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
-                val code = c.responseCode
-                if (code == 416) { part.renameTo(done); continue }
-                if (code != 200 && code != 206) throw IllegalStateException(
-                    if (code == 404 || code == 403 || code == 401) "No permission for \"$title\" (HTTP $code). If it is private, sign in to Google in the app browser first."
-                    else "HTTP $code for \"$title\"")
-                if ((c.contentType ?: "").startsWith("text/html"))
-                    throw IllegalStateException("Google Drive did not give the file \"$title\" (download limit reached or no permission). Try again later or sign in to Google in the app browser.")
-                if (code == 200 && have > 0) { have = 0; part.delete() }
-                val total = c.contentLengthLong.let { if (it > 0) it + have else -1L }
-                var got = have
-                var lastT = 0L
-                c.inputStream.use { input ->
-                    java.io.FileOutputStream(part, have > 0).use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (!cancelled()) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            got += n
-                            val now = System.currentTimeMillis()
-                            if (now - lastT > 500) {
-                                lastT = now
-                                val frac = if (total > 0) got.toFloat() / total else 0f
-                                listener.progress(minOf(99.9f, (idx + frac) * 100f / files.size), "Downloading ${idx + 1} of ${files.size}: $title",
-                                    fmtSize(got) + (if (total > 0) " of ${fmtSize(total)}" else ""))
+            subs[idx] = SubItem(title, 0f, "active")
+            listener.items(subs.toList())
+            var ok = false
+            var attempt = 0
+            while (attempt < 4 && !ok) {
+                attempt++
+                try {
+                    val have = if (part.exists()) part.length() else 0L
+                    val c = open(id, have)
+                    val code = c.responseCode
+                    if (code == 416) { part.renameTo(done); ok = true; break }
+                    if (code != 200 && code != 206) throw IllegalStateException(
+                        if (code == 404 || code == 403 || code == 401) "no permission (HTTP $code)" else "HTTP $code")
+                    var start = have
+                    if (code == 200 && have > 0) { part.delete(); start = 0 }
+                    val total = c.contentLengthLong.let { if (it > 0) it + start else -1L }
+                    var got = start
+                    var lastT = 0L
+                    c.inputStream.use { input ->
+                        java.io.FileOutputStream(part, start > 0).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (!cancelled()) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                got += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastT > 500) {
+                                    lastT = now
+                                    val frac = if (total > 0) got.toFloat() / total else 0f
+                                    subs[idx] = SubItem(title, frac * 100f, "active")
+                                    listener.items(subs.toList())
+                                    listener.progress(minOf(99.9f, (idx + frac) * 100f / files.size), "Downloading ${idx + 1} of ${files.size}: $title",
+                                        fmtSize(got) + (if (total > 0) " of ${fmtSize(total)}" else ""))
+                                }
                             }
                         }
                     }
+                    if (cancelled()) return null
+                    if (total > 0 && got < total) throw java.io.IOException("connection lost")
+                    part.renameTo(done)
+                    ok = true
+                } catch (e: Exception) {
+                    if (cancelled()) return null
+                    lastError = e.message
+                    if (e is IllegalStateException) break              // no point repeating (permission / limit)
+                    Thread.sleep(2000L * attempt)                       // connection problem: try again, continues from the .part file
                 }
-                if (cancelled()) return null
-                if (total > 0 && got < total) throw java.io.IOException("Connection lost")
-                part.renameTo(done)
-            } catch (e: java.io.IOException) {
-                if (cancelled()) return null
-                return "Connection problem: ${e.message}"       // partial file is kept, Retry continues
-            } catch (e: Exception) {
-                failed++
-                lastError = e.message
             }
+            if (ok) { subs[idx] = SubItem(title, 100f, "done") }
+            else { subs[idx] = SubItem(title, subs[idx].pct, "fail"); failedNames += title }
+            listener.items(subs.toList())
         }
-        return if (failed > 0 && failed == files.size) lastError else null
+        if (failedNames.isEmpty()) return null
+        return "${failedNames.size} of ${files.size} files failed (" + (lastError ?: "error") + "): " + failedNames.take(5).joinToString(", ") +
+            (if (failedNames.size > 5) "\u2026" else "")
     }
 }
 

@@ -1,6 +1,8 @@
 # Changelog
 
 ## What's new
+- New: see the progress of every video in a playlist or Drive folder (tap "show all" on the download)
+- Google Drive folders: failed files are retried and reported by name instead of being skipped silently; big files with the virus-scan page are supported
 - Sharing many Google Drive files at once now downloads all of them (each file separately); single Drive file links download directly too
 - Google Drive folder: files are downloaded directly from Drive, so any file type works (not only videos)
 - Private Google Drive folders: sign in to Google in the app browser, then paste the folder link; the browser no longer shows up as a WebView so Google allows sign-in

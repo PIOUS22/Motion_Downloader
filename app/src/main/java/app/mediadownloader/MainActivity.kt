@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -577,6 +578,44 @@ private fun StatusPill(d: DlItem) {
     }
 }
 
+/** Progress of every video of a playlist / file of a folder. Tap the header to open or close the list. */
+@Composable
+private fun SubList(list: List<SubItem>) {
+    val p = LocalPal.current
+    var open by remember { mutableStateOf(false) }
+    val done = list.count { it.state == "done" }
+    val failed = list.count { it.state == "fail" }
+    Row(
+        Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$done of ${list.size} done" + (if (failed > 0) " \u00B7 $failed failed" else "") + if (open) "  \u25B2" else "  \u25BC  show all",
+            color = p.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        )
+    }
+    if (open) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            list.forEachIndexed { i, s ->
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}. ${s.name}", Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.text)
+                        Text(
+                            when (s.state) { "done" -> "\u2713"; "fail" -> "failed"; "wait" -> "waiting"; else -> "${s.pct.toInt()}%" },
+                            fontSize = 12.sp,
+                            color = when (s.state) { "done" -> p.okFg; "fail" -> p.errFg; else -> p.muted },
+                        )
+                    }
+                    Bar(if (s.state == "done") 1f else s.pct / 100f)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Bar(fraction: Float, modifier: Modifier = Modifier) {
     val p = LocalPal.current
@@ -919,6 +958,8 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                         RoundIconButton(Ic.Close, "Cancel download", p.errBg, p.errFg) { DownloadQueue.cancel(ctx, d.id) }
                     }
                 }
+                val allSubs by DownloadQueue.subs.collectAsState()
+                allSubs[d.id]?.takeIf { it.size > 1 }?.let { SubList(it) }
             }
             "pending" -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -927,7 +968,10 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                 PillButton("Cancel", p.errBg, p.errFg) { DownloadQueue.cancel(ctx, d.id) }
             }
             "done" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Pill("Downloaded", p.okBg, p.okFg, Ic.Check) }
+                Column(Modifier.weight(1f)) {
+                    Pill("Downloaded", p.okBg, p.okFg, Ic.Check)
+                    if (d.error != null) Text(d.error, color = p.warnFg, fontSize = 12.sp, maxLines = 4, modifier = Modifier.padding(top = 4.dp))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     PillButton(if (d.mime == null || d.mime.startsWith("video/") || d.mime.startsWith("audio/")) "Play" else "Open", p.primary, Color.White) { openDownloaded(ctx, d) }
                     var menu by remember { mutableStateOf(false) }
