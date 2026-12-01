@@ -80,6 +80,8 @@ val SUB_MODES = listOf(
 )
 
 private val PLATFORMS = listOf(
+    Triple("drive.google", "Google Drive", 0xFF1FA463),
+    Triple("docs.google", "Google Drive", 0xFF1FA463),
     Triple("youtube", "YouTube", 0xFFE62117),
     Triple("vimeo", "Vimeo", 0xFF1AB7EA),
     Triple("soundcloud", "SoundCloud", 0xFFFF5500),

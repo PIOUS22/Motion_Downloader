@@ -934,6 +934,8 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
                     Box {
                         RoundIconButton(Ic.More, "More options", p.soft, p.text) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Open folder") }, onClick = { menu = false; openFolder(ctx, d) })
+                            DropdownMenuItem(text = { Text("Copy file path") }, onClick = { menu = false; copyPath(ctx, d) })
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
                             DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; History.remove(d.id) })
                         }
@@ -954,6 +956,36 @@ private fun DlCard(d: DlItem, fmt: java.text.SimpleDateFormat, ctx: Context) {
             }
         }
     }
+}
+
+private fun openFolder(ctx: Context, d: DlItem) {
+    val auth = "com.android.externalstorage.documents"
+    val tryUris = mutableListOf<android.net.Uri>()
+    runCatching {
+        val u = d.uri?.let { android.net.Uri.parse(it) }
+        if (u != null && u.authority == auth) {
+            val id = android.provider.DocumentsContract.getDocumentId(u)
+            tryUris += android.provider.DocumentsContract.buildDocumentUri(auth, id.substringBeforeLast('/'))
+        }
+    }
+    if (d.path.startsWith("Download/")) tryUris += android.provider.DocumentsContract.buildDocumentUri(auth, "primary:" + d.path)
+    for (u in tryUris) {
+        val ok = runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "vnd.android.document/directory").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (ok) return
+    }
+    val ok = runCatching { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    if (!ok) Toast.makeText(ctx, "Folder: " + d.path.ifBlank { "unknown" }, Toast.LENGTH_LONG).show()
+}
+
+private fun copyPath(ctx: Context, d: DlItem) {
+    val path = (d.path.ifBlank { "Download/MotionDownloader" }.trimEnd('/')) + "/" + d.fileName.ifBlank { d.title }
+    runCatching {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("path", path))
+    }
+    Toast.makeText(ctx, path, Toast.LENGTH_LONG).show()
 }
 
 private fun openDownloaded(ctx: Context, d: DlItem) {

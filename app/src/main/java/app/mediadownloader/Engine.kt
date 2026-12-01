@@ -275,7 +275,8 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         r.addOption("--fragment-retries", 10)
         r.addOption("--retry-sleep", 3)
         if (isPlaylist) r.addOption("--trim-filenames", 80)
-        r.addOption("--embed-metadata")
+        // Drive files can be PDFs, zips, etc. - metadata can only be written into real media files
+        if (!Urls.host(url).let { it == "drive.google.com" || it == "docs.google.com" }) r.addOption("--embed-metadata")
         if (isPlaylist) {
             r.addOption("--yes-playlist")
             r.addOption("--ignore-errors")
@@ -341,6 +342,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         outName: String?, finalName: () -> String?, listener: DownloadListener,
     ): DownloadResult {
         cancelRequested = false
+        preserveTmp = false
         val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
         val tmp = File(base, tmpName).also { it.mkdirs() }
 
@@ -354,7 +356,9 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             ) else listOf(emptyList())
 
         var error: String? = null
-        var attempt = 0
+        // remember which download method worked last time, so Resume continues the same partial files
+        val stratFile = File(base, "$tmpName.strat")
+        var attempt = runCatching { stratFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, strategies.size - 1)
         while (true) {
             val req = buildRequest(url, tmp, preset, isPlaylist, items, subs, cookies, outName, strategies[attempt])
 
@@ -414,6 +418,14 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                             lastDest = f
                             title = File(f).nameWithoutExtension.replace(Regex("\\.f\\d+$"), "")
                         }
+                        line.startsWith("[download]") && line.contains("has already been downloaded") -> {
+                            // Resume: this stream is complete from before - count it so the progress does not jump back to 0
+                            if (lastDest != null) streamIdx++
+                            lastDest = line.substringAfter("[download]").substringBefore(" has already").trim()
+                            title = File(lastDest!!).nameWithoutExtension.replace(Regex("\\.f\\d+$"), "")
+                            val itemFrac = (minOf(streamIdx, nStreams - 1) + 1f) / nStreams
+                            listener.progress(minOf(99.9f, itemFrac * 100f), "Downloading: $title", "Resuming\u2026")
+                        }
                         !downloadedOnce -> {}
                         line.startsWith("[Merger]") -> listener.status("Merging video and audio\u2026")
                         line.startsWith("[ExtractAudio]") -> listener.status("Converting audio\u2026")
@@ -449,6 +461,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             if (cancelRequested) break
             if (forbidden && canRetry) {
                 attempt++
+                runCatching { stratFile.writeText(attempt.toString()) }
                 listener.log("--- YouTube refused this client (403). Retrying with another method ---")
                 listener.status("YouTube blocked the first method - trying another\u2026")
                 continue
@@ -479,7 +492,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             return DownloadResult(0, false, false, "Could not save the file: ${e.message}")
         }
         // Failed with nothing saved: keep the partly downloaded files so "Retry" continues instead of starting again.
-        if (saved.count > 0 || error == null) tmp.deleteRecursively()
+        if (saved.count > 0 || error == null) { tmp.deleteRecursively(); stratFile.delete() }
 
         // A playlist with --ignore-errors can fail partially: keep what worked.
         return if (saved.count == 0) DownloadResult(0, false, false, error ?: "The download failed.")
@@ -513,6 +526,13 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
         }
     }
 
+    /** "Report.pdf" + ".pdf" would give "Report.pdf.pdf" (Google Drive titles already contain the extension). */
+    private fun outName(f: File): String {
+        val ext = f.extension
+        val base = f.nameWithoutExtension
+        return if (ext.isNotEmpty() && base.endsWith(".$ext", ignoreCase = true)) base else f.name
+    }
+
     private fun folderName(s: String) =
         s.replace(Regex("\\s*[\\\\/:*?\"<>|]\\s*"), "-").trim().ifEmpty { "Other" }
 
@@ -532,7 +552,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                 dir = dir.findFile(part)?.takeIf { it.isDirectory } ?: dir.createDirectory(part)
                     ?: throw IllegalStateException("Cannot create folder $part")
             }
-            val out = dir.createFile(mimeOf(f), f.name) ?: throw IllegalStateException("Cannot create ${f.name}")
+            val out = dir.createFile(mimeOf(f), outName(f)) ?: throw IllegalStateException("Cannot create ${f.name}")
             ctx.contentResolver.openOutputStream(out.uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
             if (first == null && !f.name.endsWith(".srt")) { first = out.uri; firstMime = mimeOf(f) }
             n++
@@ -563,7 +583,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
             var uri: Uri? = null
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                    put(MediaStore.Downloads.DISPLAY_NAME, outName(f))
                     put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$sub")
                     put(MediaStore.Downloads.IS_PENDING, 1)
@@ -578,7 +598,7 @@ class Engine(private val ctx: Context, private val processId: String = PROCESS_I
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), sub)
                 dir.mkdirs()
-                val target = File(dir, f.name)
+                val target = File(dir, outName(f))
                 f.copyTo(target, overwrite = true)
                 uri = Uri.fromFile(target)
             }

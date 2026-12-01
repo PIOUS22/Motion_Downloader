@@ -1,6 +1,9 @@
 # Changelog
 
 ## What's new
+- New: paste a Google Drive folder link to download its files (public folders), saved under "Google Drive"
+- New: "Open folder" and "Copy file path" in the menu of a finished download
+- Pause then Resume continues from where it stopped (progress no longer jumps back)
 - If the chosen save folder can't be used, the file is saved in Downloads/MotionDownloader instead of failing
 - Retry after a failed download continues from where it stopped
 - File names are now just the video name: no playlist numbers, and long names are kept longer
