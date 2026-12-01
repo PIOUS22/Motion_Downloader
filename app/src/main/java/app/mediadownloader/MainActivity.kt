@@ -610,6 +610,7 @@ private fun SubList(list: List<SubItem>) {
                         )
                     }
                     Bar(if (s.state == "done") 1f else s.pct / 100f)
+                    if (s.state == "fail" && s.note.isNotEmpty()) Text(s.note, fontSize = 11.sp, color = p.errFg, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

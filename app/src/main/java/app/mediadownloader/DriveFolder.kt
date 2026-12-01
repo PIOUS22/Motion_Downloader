@@ -137,7 +137,7 @@ object DriveFolder {
     fun fileUrl(id: String) = "https://drive.google.com/file/d/$id/view"
 
     /** One request for a Drive file. Handles the "can't scan for viruses" page by following its form. */
-    private fun open(id: String, have: Long): HttpURLConnection {
+    fun openFile(id: String, have: Long): HttpURLConnection {
         var u = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
         repeat(2) {
             val c = URL(u).openConnection() as HttpURLConnection
@@ -155,11 +155,19 @@ object DriveFolder {
                     u = "https://drive.usercontent.google.com/download?" + fields.entries.joinToString("&") { (a, b) -> "$a=${java.net.URLEncoder.encode(b.replace("&amp;", "&"), "UTF-8")}" }
                     return@repeat
                 }
-                throw IllegalStateException("Google Drive did not give the file (download limit reached or no permission)")
+                val text = html.replace(Regex("<script.*?</script>|<style.*?</style>", RegexOption.DOT_MATCHES_ALL), " ")
+                    .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+                throw IllegalStateException(
+                    when {
+                        text.contains("Too many users", true) || text.contains("quota", true) || text.contains("download limit", true) ->
+                            "Google download limit reached for this file (too many downloads). Try again after some hours, or make a copy in your own Drive."
+                        text.contains("Sign in", true) -> "Needs Google sign-in: open the app browser, sign in to drive.google.com, then Retry."
+                        else -> "Drive sent a web page instead of the file: " + text.take(110)
+                    })
             }
             return c
         }
-        throw IllegalStateException("Google Drive did not give the file (download limit reached or no permission)")
+        throw IllegalStateException("Google Drive did not give the file")
     }
 
     /** Downloads the files straight from Drive (resumes partly downloaded files). Returns an error text or null. */
@@ -186,7 +194,7 @@ object DriveFolder {
                 attempt++
                 try {
                     val have = if (part.exists()) part.length() else 0L
-                    val c = open(id, have)
+                    val c = openFile(id, have)
                     val code = c.responseCode
                     if (code == 416) { part.renameTo(done); ok = true; break }
                     if (code != 200 && code != 206) throw IllegalStateException(
@@ -228,7 +236,7 @@ object DriveFolder {
                 }
             }
             if (ok) { subs[idx] = SubItem(title, 100f, "done") }
-            else { subs[idx] = SubItem(title, subs[idx].pct, "fail"); failedNames += title }
+            else { subs[idx] = SubItem(title, subs[idx].pct, "fail", lastError ?: ""); failedNames += title }
             listener.items(subs.toList())
         }
         if (failedNames.isEmpty()) return null

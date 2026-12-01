@@ -16,7 +16,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** One video of a playlist / one file of a folder, for the per-item progress list. state: wait | active | done | fail */
-data class SubItem(val name: String, val pct: Float, val state: String)
+data class SubItem(val name: String, val pct: Float, val state: String, val note: String = "")
 
 interface DownloadListener {
     fun items(list: List<SubItem>) {}

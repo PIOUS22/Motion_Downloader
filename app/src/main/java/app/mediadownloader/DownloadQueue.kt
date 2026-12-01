@@ -103,19 +103,23 @@ object DownloadQueue {
         val part = File(dir, "$name.part")
         try {
             var have = if (part.exists()) part.length() else 0L
-            val conn = java.net.URL(item.fileUrl).openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 20000
-            conn.readTimeout = 30000
-            conn.instanceFollowRedirects = true
-            item.fileUa?.let { conn.setRequestProperty("User-Agent", it) }
             val isDrive = item.fileUrl?.contains("usercontent.google.com") == true
-            (if (isDrive) GoogleAuth.cookie().ifEmpty { item.fileCookie ?: "" } else item.fileCookie)?.takeIf { it.isNotEmpty() }
-                ?.let { conn.setRequestProperty("Cookie", it) }
-            if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+            val conn = if (isDrive) {
+                // Google Drive: handles the "can't scan for viruses" page and explains quota / sign-in problems
+                val fid = Regex("[?&]id=([\\w-]+)").find(item.fileUrl!!)?.groupValues?.get(1) ?: throw IllegalStateException("Bad Drive link")
+                DriveFolder.openFile(fid, have)
+            } else {
+                val c = java.net.URL(item.fileUrl).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 20000
+                c.readTimeout = 30000
+                c.instanceFollowRedirects = true
+                item.fileUa?.let { c.setRequestProperty("User-Agent", it) }
+                item.fileCookie?.takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
+                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+                c
+            }
             val code = conn.responseCode
             if (code != 200 && code != 206) return DownloadResult(0, false, false, "The server answered HTTP $code")
-            if (isDrive && (conn.contentType ?: "").startsWith("text/html"))
-                return DownloadResult(0, false, false, "Google Drive did not give the file (no permission or download limit). Sign in to Google in the app browser and press Retry.")
             if (code == 200 && have > 0) { have = 0; part.delete() }      // server ignored the resume request
             val total = conn.contentLengthLong.let { if (it > 0) it + have else -1L }
             var done = have

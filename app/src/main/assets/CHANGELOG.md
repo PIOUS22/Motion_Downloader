@@ -1,6 +1,8 @@
 # Changelog
 
 ## What's new
+- Single Google Drive file downloads: handles Drive's virus-scan page and shows the real reason when Drive refuses
+- Drive folder: each failed file now shows the reason (download limit, sign-in needed ...)
 - New: see the progress of every video in a playlist or Drive folder (tap "show all" on the download)
 - Google Drive folders: failed files are retried and reported by name instead of being skipped silently; big files with the virus-scan page are supported
 - Sharing many Google Drive files at once now downloads all of them (each file separately); single Drive file links download directly too
